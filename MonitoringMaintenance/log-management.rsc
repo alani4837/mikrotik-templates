@@ -1,131 +1,167 @@
 # MikroTik Log Management and Export Scripts
+# For RouterOS 7.20 or later
+#
+# Before you import:
+#   1. Replace every value in <BRACKETS>.
+#   2. Email: set up /tool e-mail first (see bandwidth-monitor.rsc).
+#   3. Check /system device-mode: it must allow scheduler, email and fetch.
+#   4. If "/file print" shows a folder named "flash", put "flash/" in front of
+#      detailedlog below and in filePrefix.
+#
+# Do not import this file together with the logging part of another file from this
+# repository. Every message would be sent twice.
+#
+# There is no cleanup script: RouterOS cannot delete single log lines, and it does
+# not have to. Every log has a fixed size, and the oldest lines make room by
+# themselves.
 
-######## Log Management Configuration ########
+######## Log Destinations ########
+# Names of actions can have letters and digits only
 /system logging action
-# Configure remote syslog server
-add name=remote-syslog target=remote remote=<SYSLOG-SERVER> \
-    remote-port=514 src-address=<ROUTER-IP>
+add name=remotesyslog target=remote remote=<SYSLOG-SERVER> remote-port=514 \
+    src-address=<ROUTER-IP>
 
-# Configure local disk logging with rotation
-add name=disk-detailed target=disk \
-    disk-file-name=detailed-log disk-file-count=7 disk-lines-per-file=10000
+# 7 files of 5000 lines. Use a USB disk for more, because writing a lot wears out
+# the internal flash memory.
+add name=diskdetailed target=disk disk-file-name=detailedlog \
+    disk-file-count=7 disk-lines-per-file=5000
 
-# Configure memory logging for critical events
-add name=memory-critical target=memory memory-lines=1000
+# Critical messages get their own memory, so that others cannot push them out
+add name=memorycritical target=memory memory-lines=1000
 
-######## Log Topics Configuration ########
+######## Log Topics ########
+# One rule per topic. A rule with topics=error,critical matches only messages
+# that have both topics at the same time.
 /system logging
-# Critical system events
-add topics=system,error,critical action=memory-critical
-add topics=system,error,critical action=remote-syslog
+# Problems
+add action=memorycritical topics=critical
+add action=memorycritical topics=error
+add action=remotesyslog topics=critical
+add action=remotesyslog topics=error
+add action=remotesyslog topics=warning
 
-# Security events
-add topics=firewall,warning,info action=disk-detailed
-add topics=firewall,warning,info action=remote-syslog
+# Firewall rules with log=yes
+add action=diskdetailed topics=firewall
+add action=remotesyslog topics=firewall
 
-# Interface events
-add topics=interface action=disk-detailed
-add topics=interface action=remote-syslog
+# Ports that go up and down
+add action=diskdetailed topics=interface
+add action=remotesyslog topics=interface
 
-# Authentication events
-add topics=account action=disk-detailed
-add topics=account action=remote-syslog
+# Logins, logouts and failed logins
+add action=diskdetailed topics=account
+add action=remotesyslog topics=account
 
 ######## Log Export Script ########
 /system script
 add name="export-logs" source={
-    :local date [/system clock get date]
-    :local time [/system clock get time]
-    :local datetime "$date-$time"
-    
-    # Format datetime for filename
-    :set datetime ([:pick $datetime 0 [:find $datetime "/"]] . \
-        [:pick $datetime ([:find $datetime "/"] + 1) [:find $datetime "/" 1]] . \
-        [:pick $datetime ([:find $datetime "/" 1] + 1) [:len $datetime]])
-    
-    :local filename ("logs-" . $datetime . ".txt")
-    
-    # Export logs to file
-    /log print file=$filename
+    :local mailTo "<ADMIN-EMAIL>"
+    :local filePrefix ""
+    :local keepDays 7
+    :local sendEmail true
+
+    # Copy to an SFTP server: set sendSftp to true and fill in the values
+    :local sendSftp false
+    :local sftpUrl "sftp://<SFTP-SERVER>/logs/"
+    :local sftpUser "<SFTP-USER>"
+    :local sftpPassword "<SFTP-PASSWORD>"
+
+    # Turns a date such as 2026-12-30 into a day number, so that dates can be
+    # subtracted. The 1 in front keeps 08 and 09 from being read as bad numbers.
+    :local dayNumber do={
+        :local yearPart [:tonum [:pick $1 0 4]]
+        :local monthPart ([:tonum ("1" . [:pick $1 5 7])] - 100)
+        :local dayPart ([:tonum ("1" . [:pick $1 8 10])] - 100)
+        :if ($monthPart < 3) do={
+            :set yearPart ($yearPart - 1)
+            :set monthPart ($monthPart + 12)
+        }
+        :local leapDays (($yearPart / 4) - ($yearPart / 100) + ($yearPart / 400))
+        :return ((365 * $yearPart) + $leapDays + (((153 * $monthPart) - 457) / 5) + $dayPart)
+    }
+
+    :local routerName [/system identity get name]
+    :local today [:tostr [/system clock get date]]
+    :local now [:tostr [/system clock get time]]
+    :local stamp ($today . "-" . [:pick $now 0 2] . [:pick $now 3 5] . [:pick $now 6 8])
+    :local logName ($filePrefix . "logs-" . $stamp . ".txt")
+
+    /log print file=$logName
     :delay 5s
-    
-    # Send logs via email
-    /tool e-mail send to="<ADMIN-EMAIL>" subject=("Log Export " . \
-        [/system identity get name]) file=$filename
-    
-    # Upload to FTP server if configured
-    /tool fetch address=<FTP-SERVER> user=<FTP-USER> password=<FTP-PASSWORD> \
-        src-path=$filename dst-path=("/logs/" . $filename) mode=ftp upload=yes
-    
-    # Clean up old log files
-    /file remove [find name~"logs-" age-days>7]
+    :log info ("Log exported: " . $logName)
+
+    :if ($sendEmail) do={
+        :onerror mailError in={
+            /tool e-mail send to=$mailTo subject=("Log export: " . $routerName) \
+                body=("Log of " . $stamp) file=$logName
+            :delay 10s
+        } do={
+            :log error ("Log email failed: " . $mailError)
+        }
+    }
+
+    :if ($sendSftp) do={
+        :onerror uploadError in={
+            /tool fetch upload=yes url=($sftpUrl . $routerName . "-" . $stamp . ".txt") \
+                src-path=$logName user=$sftpUser password=$sftpPassword
+        } do={
+            :log error ("Log upload failed: " . $uploadError)
+        }
+    }
+
+    # Remove old exports
+    :local todayNumber [$dayNumber $today]
+    :foreach oldFile in=[/file find where name~"logs-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"] do={
+        :local oldName [/file get $oldFile name]
+        :local datePos [:find $oldName "logs-"]
+        :local fileDate [:pick $oldName ($datePos + 5) ($datePos + 15)]
+        :if (($todayNumber - [$dayNumber $fileDate]) > $keepDays) do={
+            /file remove $oldFile
+            :log info ("Removed old log export: " . $oldName)
+        }
+    }
 }
 
 ######## Log Analysis Script ########
-/system script
+# Counts the problems that are in memory now and lists the last critical ones.
+# An email is sent only when there is something critical or an error.
 add name="analyze-logs" source={
-    :local report "Log Analysis Report\r\n\r\n"
-    :local errorCount 0
-    :local warningCount 0
-    :local criticalCount 0
-    
-    # Count different log types
-    :foreach logEntry in=[/log find] do={
-        :local message [/log get $logEntry message]
-        :local topics [/log get $logEntry topics]
-        
-        :if ($topics ~ "error") do={
-            :set errorCount ($errorCount + 1)
-        }
-        :if ($topics ~ "warning") do={
-            :set warningCount ($warningCount + 1)
-        }
-        :if ($topics ~ "critical") do={
-            :set criticalCount ($criticalCount + 1)
-        }
-    }
-    
-    # Create summary report
-    :set report ($report . "Critical Events: $criticalCount\r\n")
-    :set report ($report . "Errors: $errorCount\r\n")
-    :set report ($report . "Warnings: $warningCount\r\n\r\n")
-    
-    # List critical events
-    :set report ($report . "Recent Critical Events:\r\n")
-    :foreach logEntry in=[/log find topics~"critical" limit=10] do={
-        :local message [/log get $logEntry message]
-        :local time [/log get $logEntry time]
-        :set report ($report . "$time: $message\r\n")
-    }
-    
-    # Send report
-    /tool e-mail send to="<ADMIN-EMAIL>" subject="Log Analysis Report" \
-        body=$report
-}
+    :local mailTo "<ADMIN-EMAIL>"
+    :local listCount 10
 
-######## Log Cleanup Script ########
-/system script
-add name="cleanup-logs" source={
-    # Export logs before cleanup
-    /system script run export-logs
-    
-    # Clear old logs
-    /log print where time<[/system clock get time-24h]
-    /log remove [find where time<[/system clock get time-24h]]
-    
-    :log info "Logs older than 24 hours have been cleaned up"
+    :local criticalEntries [/log find where buffer=memorycritical and topics~"critical"]
+    :local errorCount [:len [/log find where buffer=memorycritical and topics~"error"]]
+    :local warningCount [:len [/log find where buffer=memory and topics~"warning"]]
+    :local criticalCount [:len $criticalEntries]
+
+    :local report ("Log analysis of " . [/system identity get name] . "\r\n\r\n")
+    :set report ($report . "Critical: " . $criticalCount . "\r\n")
+    :set report ($report . "Errors: " . $errorCount . "\r\n")
+    :set report ($report . "Warnings: " . $warningCount . "\r\n")
+
+    :if ($criticalCount > 0) do={
+        :set report ($report . "\r\nLast critical messages:\r\n")
+        :local firstEntry ($criticalCount - $listCount)
+        :if ($firstEntry < 0) do={ :set firstEntry 0 }
+        :foreach entry in=[:pick $criticalEntries $firstEntry $criticalCount] do={
+            :set report ($report . [/log get $entry time] . ": " . [/log get $entry message] . "\r\n")
+        }
+    }
+
+    :log info ("Log analysis: " . $criticalCount . " critical, " . $errorCount . " errors, " . $warningCount . " warnings")
+    :if (($criticalCount + $errorCount) > 0) do={
+        :onerror mailError in={
+            /tool e-mail send to=$mailTo subject=("Log analysis: " . [/system identity get name]) body=$report
+        } do={
+            :log error ("Log analysis email failed: " . $mailError)
+        }
+    }
 }
 
 ######## Schedule Log Management Tasks ########
 /system scheduler
-# Daily log export
-add interval=1d name=daily-log-export on-event=export-logs \
-    start-time=23:45:00
+# Export every day
+add name=daily-log-export interval=1d start-time=23:45:00 on-event=export-logs
 
-# Hourly log analysis
-add interval=1h name=hourly-log-analysis on-event=analyze-logs \
-    start-time=00:00:00
-
-# Daily log cleanup
-add interval=1d name=daily-log-cleanup on-event=cleanup-logs \
-    start-time=23:30:00
+# Analysis every day. The counts include everything still in memory.
+add name=daily-log-analysis interval=1d start-time=07:00:00 on-event=analyze-logs

@@ -1,128 +1,163 @@
 # MikroTik Router Basic Configuration Template
-# Replace values in <brackets> with your specific configuration
+# For RouterOS 7.20 or later
+#
+# Before you import:
+#   1. Replace every value in <BRACKETS>.
+#   2. Start from an empty router, or the addresses and firewall rules here
+#      will clash with the default configuration:
+#        /system reset-configuration no-defaults=yes skip-backup=yes \
+#            run-after-reset=base-config.rsc
+#   3. ether1 = internet, ether2 = local network. Change them if yours differ.
 
-# Reset configuration (uncomment if needed)
-# /system reset-configuration no-defaults=yes skip-backup=yes
-
-# Set system identity
+######## Identity and time ########
 /system identity
 set name="<YOUR-ROUTER-NAME>"
 
-# Set system time
+# Example: Europe/Amsterdam
 /system clock
 set time-zone-name="<YOUR-TIMEZONE>"
 
-# Secure the router
-# Change admin password
-/user set admin password="<YOUR-STRONG-PASSWORD>"
+/system ntp client
+set enabled=yes servers=pool.ntp.org,time.cloudflare.com
 
-# Disable unused services
-/ip service
-set telnet disabled=yes
-set ftp disabled=yes
-set www-ssl certificate=none disabled=no
-set api disabled=yes
-set api-ssl disabled=yes
-
-# Configure interfaces
-# WAN interface (usually ether1)
+######## Interfaces ########
 /interface ethernet
 set [ find default-name=ether1 ] comment="WAN"
-
-# LAN interface (usually ether2)
-/interface ethernet
 set [ find default-name=ether2 ] comment="LAN"
 
-# Configure IP addresses
-# WAN IP (for dynamic IP via DHCP)
+# The firewall uses these lists, so a new port only has to be added here
+/interface list
+add name=WAN comment="Internet side"
+add name=LAN comment="Trusted local side"
+
+/interface list member
+add list=WAN interface=ether1
+add list=LAN interface=ether2
+
+######## Addresses ########
+# WAN address from the provider
 /ip dhcp-client
-add interface=ether1 disabled=no
+add interface=ether1 use-peer-dns=no use-peer-ntp=no disabled=no
 
-# LAN IP
+# LAN address
 /ip address
-add address=192.168.1.1/24 interface=ether2 network=192.168.1.0
+add address=192.168.1.1/24 interface=ether2
 
-# Configure DNS
+######## DNS and DHCP ########
+# The router answers DNS for the LAN. The firewall below blocks DNS from the WAN.
 /ip dns
-set servers=8.8.8.8,8.8.4.4
-set allow-remote-requests=yes
+set servers=1.1.1.1,8.8.8.8 allow-remote-requests=yes
 
-# Configure DHCP Server
 /ip pool
-add name=dhcp_pool1 ranges=192.168.1.2-192.168.1.254
+add name=dhcp_pool1 ranges=192.168.1.10-192.168.1.254
 
 /ip dhcp-server network
 add address=192.168.1.0/24 gateway=192.168.1.1 dns-server=192.168.1.1
 
 /ip dhcp-server
-add address-pool=dhcp_pool1 interface=ether2 name=dhcp1
+add name=dhcp1 interface=ether2 address-pool=dhcp_pool1 disabled=no
 
-# Basic Firewall Rules
-/ip firewall filter
-# Drop invalid connections
-add chain=input connection-state=invalid action=drop comment="drop invalid connections"
-
-# Accept established/related connections
-add chain=input connection-state=established,related action=accept comment="accept established/related connections"
-
-# Accept ICMP
-add chain=input protocol=icmp action=accept comment="accept ICMP"
-
-# Allow DNS
-add chain=input protocol=udp port=53 action=accept comment="allow DNS"
-
-# Drop all other incoming connections
-add chain=input action=drop comment="drop all other incoming connections"
-
-# NAT Configuration
-/ip firewall nat
-add chain=srcnat out-interface=ether1 action=masquerade comment="NAT for LAN"
-
-# Basic QoS (PCQ)
-/queue type
-add kind=pcq name=pcq-download pcq-rate=0
-add kind=pcq name=pcq-upload pcq-rate=0
-
-/queue simple
-add name="PCQ_Download" target=192.168.1.0/24 dst=0.0.0.0/0 queue=pcq-download/pcq-upload
-
-# Bandwidth monitoring
-/tool graphing interface
-add interface=ether1
-add interface=ether2
-
-# Enable automatic updates
-/system package update
-set channel=long-term
-
-# Basic NTP client setup
-/system ntp client
-set enabled=yes primary-ntp=pool.ntp.org secondary-ntp=time.google.com
-
-# Backup configuration
-/system backup
-save name=initial-config
-
-# Export configuration
-/export file=initial-config
-
-# Additional Security Measures
-# Block common attack ports
-/ip firewall filter
-add chain=input protocol=tcp psd=21,3s,3,1 action=drop comment="drop port scan"
-add chain=input protocol=tcp dst-port=23 action=drop comment="drop telnet"
-add chain=input protocol=tcp dst-port=22 src-address-list=!allowed-ssh action=drop comment="drop ssh"
-
-# Add address-list for SSH access (replace with your trusted IP)
+######## Firewall ########
+# Only this address may use SSH
 /ip firewall address-list
-add address=<YOUR-TRUSTED-IP> list=allowed-ssh comment="Trusted IP for SSH"
+add list=allowed-ssh address="<YOUR-TRUSTED-IP>" comment="Trusted IP for SSH"
 
-# Enable SSH with stronger security
+# Rules run from top to bottom, so the drop rules must stay last.
+# The scripts in SecurityScripts add their rules to the "-custom" chains.
+/ip firewall filter
+add chain=input action=accept connection-state=established,related,untracked \
+    comment="input: accept established"
+add chain=input action=drop connection-state=invalid \
+    comment="input: drop invalid"
+add chain=input action=jump jump-target=input-custom \
+    comment="input: add-on rules"
+add chain=input action=accept protocol=icmp \
+    comment="input: accept ICMP"
+add chain=input action=accept protocol=tcp dst-port=22 \
+    src-address-list=allowed-ssh comment="input: accept SSH from trusted IP"
+add chain=input action=drop protocol=tcp dst-port=22 \
+    comment="input: drop other SSH"
+add chain=input action=accept in-interface-list=LAN \
+    comment="input: accept LAN"
+add chain=input action=drop \
+    comment="input: drop everything else"
+
+add chain=forward action=accept connection-state=established,related,untracked \
+    comment="forward: accept established"
+add chain=forward action=drop connection-state=invalid \
+    comment="forward: drop invalid"
+add chain=forward action=jump jump-target=forward-custom \
+    comment="forward: add-on rules"
+add chain=forward action=accept in-interface-list=LAN out-interface-list=WAN \
+    comment="forward: accept LAN to internet"
+add chain=forward action=accept in-interface-list=WAN \
+    connection-nat-state=dstnat comment="forward: accept port forwards"
+add chain=forward action=drop \
+    comment="forward: drop everything else"
+
+# ipsec-policy keeps IPsec tunnel traffic out of the NAT
+/ip firewall nat
+add chain=srcnat action=masquerade out-interface-list=WAN \
+    ipsec-policy=out,none comment="NAT for LAN"
+
+# This template has no IPv6 firewall, so IPv6 is off.
+# Add /ipv6 firewall filter rules before you turn it on.
+/ipv6 settings
+set disable-ipv6=yes
+
+######## Router access ########
+/ip service
+set telnet disabled=yes
+set ftp disabled=yes
+set www disabled=yes
+set www-ssl disabled=yes
+set api disabled=yes
+set api-ssl disabled=yes
+set ssh address=192.168.1.0/24,<YOUR-TRUSTED-IP>/32
+set winbox address=192.168.1.0/24
+
 /ip ssh
 set strong-crypto=yes
 
-# Configure logging
+# Do not show the router or accept MAC logins on the internet side
+/ip neighbor discovery-settings
+set discover-interface-list=LAN
+/tool mac-server
+set allowed-interface-list=LAN
+/tool mac-server mac-winbox
+set allowed-interface-list=LAN
+
+######## QoS ########
+# PCQ shares the line fairly between devices. It only works with a max-limit a
+# little below your real line speed, for example max-limit=45M/95M.
+# Order is upload/download. Do not add a FastTrack rule: it bypasses queues.
+/queue simple
+add name="LAN-Fair-Share" target=192.168.1.0/24 \
+    queue=pcq-upload-default/pcq-download-default \
+    max-limit=<UPLOAD-LIMIT>/<DOWNLOAD-LIMIT>
+
+######## Monitoring and logging ########
+# See the graphs in WinBox under Tools > Graphing
+/tool graphing interface
+add interface=ether1 allow-address=192.168.1.0/24
+add interface=ether2 allow-address=192.168.1.0/24
+
+# Info and warning messages already go to memory. Only errors go to disk,
+# because constant writing wears out the flash memory.
 /system logging
+add action=disk topics=critical
 add action=disk topics=error
-add action=disk topics=warning
-add action=disk topics=info
+
+######## Updates ########
+# Sets the channel only. Install with: /system package update install
+/system package update
+set channel=long-term
+
+######## Admin password ########
+/user
+set [ find name=admin ] password="<YOUR-STRONG-PASSWORD>"
+
+######## First backup ########
+# The export leaves out passwords and keys
+/system backup save name=initial-config password="<BACKUP-PASSWORD>"
+/export file=initial-config

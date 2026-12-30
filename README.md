@@ -1,198 +1,153 @@
 # MikroTik Scripts Repository
 
-A comprehensive collection of MikroTik RouterOS scripts and configurations for various networking scenarios. This repository contains tested and documented scripts for basic configurations, security implementations, and monitoring solutions.
+RouterOS templates and scripts for common network setups: basic configurations, security, VPN, monitoring and backups.
+
+- **RouterOS version:** 7.20 or later. The syntax follows the manual for the 7.24 long-term and 7.25 stable versions. RouterOS v6 is not supported.
+- **These are templates.** Every file has values in `<BRACKETS>` that you must replace. Test on a spare router or a free [CHR](https://mikrotik.com/download) virtual machine before you use them on a real network.
 
 ## Repository Structure
 
 ```
-mikrotik-scripts/
-├── basic-configs/
-│   ├── base-config.rsc          # Basic configuration template
-│   ├── soho-config.rsc           # Small Office/Home Office configuration
-│   ├── enterprise-branch.rsc     # Enterprise branch office setup
-│   ├── isp-cpe.rsc              # ISP Customer Premise Equipment config
-│   └── wisp-config.rsc          # Wireless ISP configuration
-├── security/
-│   ├── firewall-template.rsc   
-│   ├── address-lists.rsc   
-│   ├── layer7-filters.rsc
-│   ├── vpn-configs.rsc   
-│   └── auth-control.rsc       
-├── monitoring/
-│   ├── bandwidth-monitor.rsc
-│   ├── backup-script.rsc
-│   ├── log-management.rsc
-│   └── health-check.rsc
+mikrotik-templates/
+├── BasicConfigurations/          Start here: one complete configuration per router
+│   ├── base-config.rsc           Simple router with one local network
+│   ├── soho-config.rsc           Small office: staff and guest networks, WiFi
+│   ├── enterprise-branch.rsc     Branch office: two lines, VLANs, OSPF, BGP, IPsec
+│   ├── isp-cpe.rsc               Customer router managed by a provider
+│   └── wisp-config.rsc           Wireless provider tower (Nv2)
+├── SecurityScripts/              Add-ons for a router that already works
+│   ├── firewall-template.rsc     Flood and SSH protection, DMZ, IoT and guest rules
+│   ├── address-lists.rsc         Daily blocklist, bogons, port scanner list
+│   ├── auth-control.rsc          User groups, password rules, SSH keys, RADIUS
+│   ├── layer7-filters.rsc        Block, limit or prioritise services by name
+│   └── vpn-configs.rsc           WireGuard, IPsec, IKEv2 and OpenVPN
+└── MonitoringMaintenance/        Scheduled scripts
+    ├── backup-script.rsc         Encrypted backups, exports, cleanup of old files
+    ├── bandwidth-monitor.rsc     Traffic reports and alerts, email settings
+    ├── health-check.rsc          CPU, memory, ports, DNS, temperature, ping quality
+    └── log-management.rsc        Remote and disk logs, exports, daily summary
 ```
 
-## Installation Instructions
+## Before You Import
 
-### Prerequisites
-- MikroTik router running RouterOS v7.x or later
-- Winbox or WebFig access to the router
-- Basic understanding of RouterOS configuration
-- FTP/SSH access (optional)
-
-### Installing Scripts
-
-1. **Using Winbox:**
+1. **Make a backup and copy it to your computer.**
    ```
-   1. Download the required .rsc file
-   2. Open Winbox and connect to your router
-   3. Go to Files menu
-   4. Drag and drop the .rsc file
-   5. Terminal: /import file-name.rsc
+   /system backup save name=before-import password="a-strong-password"
+   /export file=before-import
+   ```
+2. **Replace every value in `<BRACKETS>`,** and check the interface names, such as `ether1`. In VS Code, search for `<[A-Z]` with regular expressions on to find what is left.
+3. **Upload the file.** Drag it into **Files** in WinBox or WebFig, or copy it with SFTP:
+   ```
+   scp base-config.rsc admin@192.168.88.1:/
+   ```
+4. **Check the file.** This finds syntax errors and changes nothing:
+   ```
+   /import base-config.rsc verbose=yes dry-run
    ```
 
-2. **Using WebFig:**
-   ```
-   1. Navigate to Files menu
-   2. Click Upload button
-   3. Select the .rsc file
-   4. System -> Scripts -> Run Script
-   ```
+## Importing
 
-3. **Using FTP:**
-   ```
-   1. Enable FTP service on router
-   2. Use FTP client to upload scripts
-   3. Connect via terminal
-   4. Run: /import file-name.rsc
-   ```
+### Basic configurations
 
-## Configuration Guides
+These files configure a whole router, so they need an empty one. On a router with the MikroTik default configuration, the import stops halfway or leaves you with two mixed firewalls.
 
-### Basic Configuration
-1. Start with the base template
-2. Modify variables marked with <brackets>
-3. Adjust IP addresses and interfaces
-4. Import the configuration
-5. Verify connectivity
+> **This erases the router, including its users.** Be next to it, and connect with WinBox through the MAC address.
 
-### Security Implementation
-1. Begin with firewall templates
-2. Add address lists
-3. Configure Layer 7 filters
-4. Set up VPN if needed
-5. Implement authentication
-
-### Monitoring Setup
-1. Configure email settings first
-2. Set up bandwidth monitoring
-3. Implement backup scripts
-4. Configure log management
-5. Enable health checks
-
-## Best Practices
-
-### General
-- Always backup before making changes
-- Test configurations in lab environment first
-- Document all modifications
-- Use strong passwords
-- Keep RouterOS updated
-
-### Security
-- Disable unused services
-- Change default passwords
-- Use address lists for management access
-- Implement logging
-- Regular security audits
-
-### Monitoring
-- Set up email notifications
-- Regular backup schedule
-- Monitor system resources
-- Keep logs organized
-- Test alerts periodically
-
-
-## Common Troubleshooting
-
-### Configuration Issues
 ```
-Problem: Configuration import fails
-Solution: 
-1. Check RouterOS version compatibility
-2. Verify syntax in .rsc file
-3. Import in safe mode if needed
+/system reset-configuration no-defaults=yes skip-backup=yes run-after-reset=base-config.rsc
 ```
 
-### Connectivity Problems
-```
-Problem: No internet after config
-Solutions:
-1. Verify gateway configuration
-2. Check DNS settings
-3. Review firewall rules
-4. Confirm NAT configuration
-```
+The router restarts and runs the file. Afterwards, look in the log for `error while running run-after-reset script`.
 
-### VPN Issues
+### Security and monitoring scripts
+
+Import these on a router that already works. Turn on **Safe Mode** first, with `Ctrl+X` in the terminal or the button in WinBox. If a rule cuts you off, the router undoes the changes.
+
 ```
-Problem: VPN tunnel down
-Solutions:
-1. Check firewall rules
-2. Verify certificates/keys
-3. Confirm IP addressing
-4. Review routing configuration
+/import firewall-template.rsc
 ```
 
-### Monitoring Alerts
+Suggested order:
+
+1. One file from `BasicConfigurations`
+2. `firewall-template.rsc`, with only the sections you need
+3. `address-lists.rsc`
+4. `auth-control.rsc`
+5. `vpn-configs.rsc` and `layer7-filters.rsc`, if you need them
+6. `bandwidth-monitor.rsc`, which has the email settings, and then the other monitoring scripts
+
+Importing the same file twice fails with "already have such item", because the entries are there already.
+
+## Add-on Chains
+
+RouterOS checks firewall rules from top to bottom, and `/import` puts new rules at the end. The basic firewalls end with a rule that drops everything, so a rule added after it would never run.
+
+That is why the basic firewalls jump to the empty chains `input-custom` and `forward-custom` near the top. The security scripts put their rules in those chains, so they always run at the right place. A script stops with an error if the chains are missing.
+
+To use the security scripts with the **MikroTik default firewall**, add the jumps once:
+
 ```
-Problem: Not receiving alerts
-Solutions:
-1. Verify email settings
-2. Check script scheduling
-3. Review trigger conditions
-4. Confirm SMTP server access
+/ip firewall filter
+add chain=input action=jump jump-target=input-custom place-before=[find comment="defconf: accept ICMP"]
+add chain=forward action=jump jump-target=forward-custom place-before=[find comment="defconf: drop all from WAN not DSTNATed"]
 ```
 
-## Script Customization
+With your own firewall, put both jumps after the rules for established and invalid connections, and before the first other accept or drop rule.
 
-### Modifying Scripts
-1. Download the original script
-2. Make a backup copy
-3. Edit required parameters
-4. Test in safe environment
-5. Document changes
-6. Deploy modified script
+## Device Mode
 
-### Variables to Change
-- IP addresses
-- Interface names
-- Email settings
-- Monitoring thresholds
-- Backup locations
+RouterOS can block the scheduler, email and fetch, and home routers do this from the factory. The scripts are then imported but do not run. Check it with:
 
-## Support and Updates
+```
+/system device-mode print
+```
 
-- Check for script updates regularly
-- Review MikroTik documentation
-- Test new features in lab
-- Maintain change log
-- Report issues via repository
+If one of them says `no`, allow it. You must confirm at the router with a button press or by unplugging the power, and the router restarts:
+
+```
+/system device-mode update scheduler=yes email=yes fetch=yes
+```
+
+## Troubleshooting
+
+### The import fails
+- The error shows the line number in the file. Lines before it have already been applied.
+- A value in `<BRACKETS>` that was not replaced gives a syntax or "invalid value" error.
+- `bad command name wireless` means that the `wireless` package is not installed. It is only needed for `wisp-config.rsc`.
+
+### No internet after the import
+- `/ip dhcp-client print` must show `bound`, and `/ip route print` a default route.
+- The internet port must be on the `WAN` interface list: `/interface list member print`
+- `/ip firewall filter print stats` shows which drop rule is counting.
+
+### A VPN tunnel stays down
+- **WireGuard:** `/interface wireguard peers print detail` shows `last-handshake`. If it is empty, check the keys, the endpoint and UDP port 13231.
+- **IPsec:** `/ip ipsec active-peers print` must show `established`. If the tunnel is up without traffic, check that the NAT rule has `ipsec-policy=out,none`.
+- **All scripts:** `/system script run vpn-status` writes the state of every VPN to the log.
+
+### No emails arrive
+- Send a test, then read the log:
+  ```
+  /tool e-mail send to="you@example.com" subject="Test" body="Test"
+  /log print where topics~"e-mail"
+  ```
+- Many providers need an app password instead of your normal password.
+
+### A scheduled script does not run
+- Check device mode, as described above.
+- `/system scheduler print` shows `run-count` and `next-run`.
+- Run it by hand and read the log: `/system script run health-check`
+
+## Security Notes
+
+- Exports made with `/export` leave out passwords and keys. Backup files contain everything, so the scripts encrypt them. Keep the backup password somewhere else than on the router.
+- Passwords inside scripts, such as the backup password, can be read by every user with the `sensitive` right.
+- The templates turn IPv6 off, because they contain IPv4 firewall rules only. Add IPv6 firewall rules before you turn it on.
 
 ## Contributing
 
-1. Fork the repository
-2. Create feature branch
-3. Commit changes
-4. Submit pull request
-5. Provide documentation
+1. Fork the repository and create a branch.
+2. Check your change with `/import <file> verbose=yes dry-run`.
+3. Open a pull request, and say which RouterOS version and device you tested on.
 
-## License
-
-This repository is licensed under the MIT License - see the LICENSE file for details.
-
-## Acknowledgments
-
-- MikroTik documentation
-- Community contributors
-- Testing volunteers
-
-## Contact
-
-For support or questions, create an issue in the repository or contact the maintainers.
-
-Remember to replace all placeholder values and test thoroughly before production use.
+Found a mistake? Please open an issue with the RouterOS version and the error message.
